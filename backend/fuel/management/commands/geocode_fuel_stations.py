@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from fuel.coordinates import export_coordinates, load_coordinates, station_entry
 from fuel.geocoding import (
     CITY_CENTROID_PROVIDER,
     STATUS_FAILED,
@@ -170,7 +171,12 @@ class Command(BaseCommand):
         batch_size = budget
         if options["limit"] is not None:
             batch_size = min(batch_size, options["limit"])
-        stations = self.select_opencage_stations(checkpoint.last_station_pk, batch_size)
+        coordinates_path = Path(settings.STATION_COORDINATES_PATH)
+        try:
+            attempted_ids = set(load_coordinates(coordinates_path))
+        except (OSError, ValueError) as exc:
+            raise CommandError(str(exc)) from exc
+        stations = self.select_opencage_stations(attempted_ids, batch_size)
         if not stations:
             self.stdout.write(
                 "Station enrichment (opencage)\n  candidates: 0 (all stations attempted)"
@@ -205,6 +211,7 @@ class Command(BaseCommand):
         updated = []
         for outcome in active:
             station = by_id[outcome.station_id]
+            station.opencage_attempted_at = now
             if outcome.status in (STATUS_SUCCESS, STATUS_NEEDS_REVIEW):
                 station.latitude = outcome.latitude
                 station.longitude = outcome.longitude
@@ -212,8 +219,6 @@ class Command(BaseCommand):
                 station.geocoding_provider = "opencage"
                 station.geocoding_match_type = outcome.match_type
                 station.geocoded_at = now
-            else:
-                station.opencage_attempted_at = now
             updated.append(station)
 
         reset_at = next(
@@ -230,6 +235,10 @@ class Command(BaseCommand):
         )
 
         if not options["dry_run"]:
+            merged = load_coordinates(coordinates_path)
+            for station in updated:
+                merged[station.source_station_id] = station_entry(station)
+            export_coordinates(coordinates_path, merged)
             with transaction.atomic():
                 if updated:
                     FuelStation.objects.bulk_update(updated, UPDATED_FIELDS)
@@ -252,6 +261,7 @@ class Command(BaseCommand):
             f"  approximate matches: {counts[STATUS_NEEDS_REVIEW]}",
             f"  failed (city centroid kept): {counts['failed']}",
             f"  written: {0 if options['dry_run'] else len(updated)}",
+            f"  coordinates file entries: {len(load_coordinates(coordinates_path))}",
             f"  elapsed seconds: {elapsed:.1f}",
             f"  errors: {dict(errors) if errors else 'none'}",
             f"  cumulative precise/approx/failed: "
@@ -275,13 +285,12 @@ class Command(BaseCommand):
         return Command._limit(queryset, options["limit"])
 
     @staticmethod
-    def select_opencage_stations(last_pk: int, budget: int):
+    def select_opencage_stations(attempted_ids: set[str], budget: int):
         queryset = FuelStation.objects.filter(
             geocoding_provider=CITY_CENTROID_PROVIDER,
             opencage_attempted_at__isnull=True,
-            pk__gt=last_pk,
-        ).order_by("pk")[:budget]
-        return list(queryset)
+        ).exclude(source_station_id__in=attempted_ids)
+        return list(queryset.order_by("pk")[:budget])
 
     @staticmethod
     def _limit(queryset, limit):

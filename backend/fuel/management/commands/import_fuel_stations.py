@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from fuel.coordinates import sync_coordinates
 from fuel.importer import ImportReport, MissingColumnsError, read_stations
 from fuel.models import FuelStation
 
@@ -40,6 +41,7 @@ class Command(BaseCommand):
         )
         report.updated = len(records) - report.created
 
+        synced = 0
         if not options["dry_run"]:
             with transaction.atomic():
                 for record in records:
@@ -54,11 +56,12 @@ class Command(BaseCommand):
                             "retail_price": record.retail_price,
                         },
                     )
+            synced = sync_coordinates(Path(settings.STATION_COORDINATES_PATH))
 
-        self.stdout.write(self.format_report(report, path, options["dry_run"]))
+        self.stdout.write(self.format_report(report, path, options["dry_run"], synced))
 
     @staticmethod
-    def format_report(report: ImportReport, path: Path, dry_run: bool) -> str:
+    def format_report(report: ImportReport, path: Path, dry_run: bool, synced: int = 0) -> str:
         prefix = "dry run: " if dry_run else ""
         lines = [
             f"Fuel station import ({prefix}{path})",
@@ -70,6 +73,7 @@ class Command(BaseCommand):
             f"  conflicting-price groups: {report.conflicting_price_groups}",
             f"  skipped non-US rows: {report.skipped_non_us}",
             f"  invalid rows: {report.invalid_rows}",
+            f"  coordinates synced: {synced}",
         ]
         if report.sample_issues:
             lines.append("  sample issues:")

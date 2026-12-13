@@ -2,11 +2,13 @@
 
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
+from fuel.coordinates import export_coordinates
 from fuel.models import FuelStation, GeocodingCheckpoint
 from fuel.providers.opencage import (
     STATUS_FAILED,
@@ -103,7 +105,7 @@ def test_resume_after_day_rollover_skips_upgraded_stations(settings, monkeypatch
     settings.OPENCAGE_API_KEY = "test-key"
     settings.OPENCAGE_DAILY_LIMIT = 2
     settings.OPENCAGE_SAFETY_MARGIN = 0
-    make_station("1")
+    make_station("1", geocoding_provider="opencage")
     third = make_station("3")
     checkpoint = GeocodingCheckpoint.objects.create(
         pk=1,
@@ -120,6 +122,31 @@ def test_resume_after_day_rollover_skips_upgraded_stations(settings, monkeypatch
     assert checkpoint.requests_today == 1
     assert checkpoint.precise_count == 2
     assert checkpoint.last_station_pk == third.pk
+
+
+@pytest.mark.django_db
+def test_json_attempts_are_skipped(settings, monkeypatch, capsys):
+    settings.OPENCAGE_API_KEY = "test-key"
+    make_station("1")
+    export_coordinates(
+        Path(settings.STATION_COORDINATES_PATH),
+        {
+            "1": {
+                "latitude": "36.100000",
+                "longitude": "-95.200000",
+                "geocoding_status": "needs_review",
+                "geocoding_provider": "geonames_cities500",
+                "geocoding_match_type": "city_centroid",
+                "geocoded_at": None,
+                "opencage_attempted_at": "2026-12-13T00:00:00Z",
+            }
+        },
+    )
+    patch_geocoder(monkeypatch, lambda stations: pytest.fail("no requests expected"))
+
+    call_command("geocode_fuel_stations", "--provider", "opencage")
+
+    assert "candidates: 0" in capsys.readouterr().out
 
 
 @pytest.mark.django_db
