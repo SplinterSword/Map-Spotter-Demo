@@ -9,4 +9,10 @@ City-level centroid coordinates used for offline station enrichment.
 - Derived by `scripts/build_city_centroids.py`, filtering `country code = US`, keeping the most populous entry per normalized `(city, state)` pair.
 - Coordinates are **city centroids**, not individual station locations. Every coordinate derived from this file is marked `needs_review` with match type `city_centroid`.
 
-No external geocoding calls are made at runtime or during a normal API request.
+## OpenCage enrichment (optional upgrade)
+
+- Source: [OpenCage geocoding API](https://opencagedata.com/api), used only by the offline `geocode_fuel_stations --provider opencage` command.
+- One request per station, paced to the configured plan limits; results are stored directly in `FuelStation.latitude` / `longitude`.
+- Match classification: `confidence >= 8` with a precise result type becomes `success` / `opencage_precise`; `confidence 6–7` becomes `needs_review` / `opencage_approx`; lower-confidence or wrong-country/state results keep the existing city centroid.
+- Attribution: geocoding data © OpenStreetMap contributors and other OpenCage sources — https://opencagedata.com/.
+- No external geocoding calls are made at runtime or during a normal API request.
