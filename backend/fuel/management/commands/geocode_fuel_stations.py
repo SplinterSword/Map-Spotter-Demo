@@ -9,16 +9,9 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from fuel.coordinates import export_coordinates, load_coordinates, station_entry
-from fuel.geocoding import (
-    CITY_CENTROID_PROVIDER,
-    STATUS_FAILED,
-    geocode_station,
-    load_city_centroids,
-)
 from fuel.models import FuelStation, GeocodingCheckpoint
 from fuel.providers.opencage import (
     STATUS_NEEDS_REVIEW,
@@ -51,83 +44,20 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--provider",
-            choices=["geonames", "opencage"],
-            default="geonames",
-            help="Coordinate source (default: bundled GeoNames city centroids).",
-        )
-        parser.add_argument(
-            "--gazetteer",
-            type=Path,
-            default=None,
-            help="City centroid CSV (geonames provider only).",
-        )
-        parser.add_argument(
             "--query-strategy",
             choices=["name_city_state", "name_address_city_state"],
             default="name_city_state",
-            help="OpenCage query format (opencage provider only).",
+            help="OpenCage query format.",
         )
         parser.add_argument("--limit", type=int, default=None, help="Process at most N stations.")
         parser.add_argument(
-            "--retry-failed",
-            action="store_true",
-            help="Retry failed and needs-review stations (geonames provider only).",
-        )
-        parser.add_argument(
             "--dry-run",
             action="store_true",
-            help="Report results without writing to the database.",
+            help="Report results without writing to the database or JSON artifact.",
         )
 
     def handle(self, *args, **options):
-        if options["provider"] == "opencage":
-            self.handle_opencage(options)
-        else:
-            self.handle_geonames(options)
-
-    def handle_geonames(self, options):
-        path = options["gazetteer"] or Path(settings.CITY_CENTROIDS_PATH)
-        try:
-            centroids = load_city_centroids(path)
-        except (OSError, ValueError) as exc:
-            raise CommandError(str(exc)) from exc
-
-        stations = self.select_geonames_stations(options)
-        matched = 0
-        failed = 0
-        attempted_at = timezone.now()
-
-        for station in stations:
-            outcome = geocode_station(station.city, station.state, centroids)
-            station.latitude = outcome.latitude
-            station.longitude = outcome.longitude
-            station.geocoding_status = outcome.status
-            station.geocoding_provider = outcome.provider
-            station.geocoding_match_type = outcome.match_type
-            station.geocoded_at = attempted_at
-            if outcome.status == STATUS_FAILED:
-                failed += 1
-            else:
-                matched += 1
-
-        if not options["dry_run"] and stations:
-            FuelStation.objects.bulk_update(stations, UPDATED_FIELDS)
-
-        prefix = "dry run: " if options["dry_run"] else ""
-        self.stdout.write(
-            "\n".join(
-                [
-                    f"Station enrichment ({prefix}{path})",
-                    f"  gazetteer entries: {len(centroids)}",
-                    f"  candidates: {len(stations)}",
-                    f"  city centroids found: {matched}",
-                    f"  unresolved: {failed}",
-                    f"  written: {0 if options['dry_run'] else len(stations)}",
-                    "  provider: geonames_cities500 (city-level, needs_review)",
-                ]
-            )
-        )
+        self.handle_opencage(options)
 
     def handle_opencage(self, options):
         api_key = settings.OPENCAGE_API_KEY
@@ -199,6 +129,15 @@ class Command(BaseCommand):
                 station.geocoding_provider = "opencage"
                 station.geocoding_match_type = outcome.match_type
                 station.geocoded_at = now
+            else:
+                # No fallback coordinates: a failed lookup leaves the station
+                # without coordinates rather than substituting an approximation.
+                station.latitude = None
+                station.longitude = None
+                station.geocoding_status = FuelStation.GeocodingStatus.FAILED
+                station.geocoding_provider = "opencage"
+                station.geocoding_match_type = None
+                station.geocoded_at = None
 
         def record_outcome(query, outcome):
             station = by_id[query.source_station_id]
@@ -271,7 +210,7 @@ class Command(BaseCommand):
             f"  requests: {len(active)}",
             f"  precise matches: {counts[STATUS_SUCCESS]}",
             f"  approximate matches: {counts[STATUS_NEEDS_REVIEW]}",
-            f"  failed (city centroid kept): {counts['failed']}",
+            f"  failed (no coordinates): {counts['failed']}",
             f"  written: {0 if options['dry_run'] else len(updated)}",
             f"  coordinates file entries: {len(load_coordinates(coordinates_path))}",
             f"  elapsed seconds: {elapsed:.1f}",
@@ -286,27 +225,8 @@ class Command(BaseCommand):
         self.stdout.write("\n".join(lines))
 
     @staticmethod
-    def select_geonames_stations(options):
-        queryset = FuelStation.objects.all()
-        if options["retry_failed"]:
-            queryset = queryset.filter(
-                Q(geocoding_status=STATUS_FAILED) | Q(geocoding_status="needs_review")
-            )
-        else:
-            queryset = queryset.filter(geocoding_status=FuelStation.GeocodingStatus.PENDING)
-        return Command._limit(queryset, options["limit"])
-
-    @staticmethod
     def select_opencage_stations(attempted_ids: set[str], budget: int):
         queryset = FuelStation.objects.filter(
-            geocoding_provider=CITY_CENTROID_PROVIDER,
             opencage_attempted_at__isnull=True,
         ).exclude(source_station_id__in=attempted_ids)
         return list(queryset.order_by("pk")[:budget])
-
-    @staticmethod
-    def _limit(queryset, limit):
-        queryset = queryset.order_by("source_station_id")
-        if limit is not None:
-            queryset = queryset[:limit]
-        return list(queryset)

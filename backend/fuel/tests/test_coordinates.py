@@ -122,7 +122,11 @@ def test_failed_attempt_entry_is_portable(coordinates_file):
     assert sync_coordinates(coordinates_file) == 1
     station.refresh_from_db()
     assert station.opencage_attempted_at is not None
-    assert station.latitude == Decimal("36.100000")
+    # Legacy centroid entries are normalized: no fallback coordinates survive.
+    assert station.latitude is None
+    assert station.longitude is None
+    assert station.geocoding_status == "failed"
+    assert station.geocoding_provider == "opencage"
 
 
 @pytest.mark.django_db

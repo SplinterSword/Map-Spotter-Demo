@@ -26,7 +26,6 @@ def make_station(source_id: str, **overrides):
         "state": "OK",
         "rack_id": "1",
         "retail_price": Decimal("3.00"),
-        "geocoding_provider": "geonames_cities500",
         "geocoding_status": "needs_review",
         "latitude": Decimal("36.100000"),
         "longitude": Decimal("-95.200000"),
@@ -71,7 +70,7 @@ def test_checkpoint_advances_cursor_and_caps_batch(settings, monkeypatch):
         return [success(station) for station in stations]
 
     patch_geocoder(monkeypatch, outcomes_for)
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     checkpoint = GeocodingCheckpoint.objects.get(pk=1)
     assert queried == ["1", "2"]
@@ -79,7 +78,7 @@ def test_checkpoint_advances_cursor_and_caps_batch(settings, monkeypatch):
     assert checkpoint.last_station_pk == second.pk
     assert checkpoint.precise_count == 2
     third.refresh_from_db()
-    assert third.geocoding_provider == "geonames_cities500"
+    assert third.opencage_attempted_at is None
 
 
 @pytest.mark.django_db
@@ -95,7 +94,7 @@ def test_limit_caps_the_batch(settings, monkeypatch):
         return [success(station) for station in stations]
 
     patch_geocoder(monkeypatch, outcomes_for)
-    call_command("geocode_fuel_stations", "--provider", "opencage", "--limit", "2")
+    call_command("geocode_fuel_stations", "--limit", "2")
 
     assert queried == ["1", "2"]
 
@@ -105,7 +104,7 @@ def test_resume_after_day_rollover_skips_upgraded_stations(settings, monkeypatch
     settings.OPENCAGE_API_KEY = "test-key"
     settings.OPENCAGE_DAILY_LIMIT = 2
     settings.OPENCAGE_SAFETY_MARGIN = 0
-    make_station("1", geocoding_provider="opencage")
+    make_station("1", geocoding_provider="opencage", opencage_attempted_at=timezone.now())
     third = make_station("3")
     checkpoint = GeocodingCheckpoint.objects.create(
         pk=1,
@@ -116,7 +115,7 @@ def test_resume_after_day_rollover_skips_upgraded_stations(settings, monkeypatch
     )
 
     patch_geocoder(monkeypatch, lambda stations: [success(station) for station in stations])
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     checkpoint.refresh_from_db()
     assert checkpoint.requests_today == 1
@@ -144,7 +143,7 @@ def test_json_attempts_are_skipped(settings, monkeypatch, capsys):
     )
     patch_geocoder(monkeypatch, lambda stations: pytest.fail("no requests expected"))
 
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     assert "candidates: 0" in capsys.readouterr().out
 
@@ -160,7 +159,7 @@ def test_budget_exhausted_makes_no_requests(settings, monkeypatch, capsys):
     )
     patch_geocoder(monkeypatch, lambda stations: pytest.fail("no requests expected"))
 
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     assert "daily budget exhausted" in capsys.readouterr().out
 
@@ -183,15 +182,17 @@ def test_failed_stations_are_marked_attempted_once(settings, monkeypatch):
         ]
 
     patch_geocoder(monkeypatch, outcomes_for)
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
     checkpoint = GeocodingCheckpoint.objects.get(pk=1)
     checkpoint.quota_reset_at = timezone.now() - timedelta(hours=1)
     checkpoint.save()
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     station.refresh_from_db()
     assert station.opencage_attempted_at is not None
-    assert station.latitude == Decimal("36.100000")
+    assert station.latitude is None
+    assert station.geocoding_status == "failed"
+    assert station.geocoding_provider == "opencage"
     assert checkpoint.failed_count == 1
     assert len(calls) == 1
 
@@ -202,7 +203,7 @@ def test_dry_run_does_not_touch_checkpoint(settings, monkeypatch):
     make_station("1")
     patch_geocoder(monkeypatch, lambda stations: [success(station) for station in stations])
 
-    call_command("geocode_fuel_stations", "--provider", "opencage", "--dry-run")
+    call_command("geocode_fuel_stations", "--dry-run")
 
     assert not GeocodingCheckpoint.objects.filter(pk=1).exists()
 
@@ -217,7 +218,7 @@ def test_quota_reset_from_response_is_persisted(settings, monkeypatch):
         lambda stations: [success(station, quota_reset_at=reset_at) for station in stations],
     )
 
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     assert GeocodingCheckpoint.objects.get(pk=1).quota_reset_at == reset_at
 
@@ -242,7 +243,7 @@ def test_json_is_flushed_after_each_entry(settings, monkeypatch):
     monkeypatch.setattr(
         "fuel.management.commands.geocode_fuel_stations.geocode_stations", fake_sync
     )
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     assert snapshots == [{"1"}, {"1", "2"}]
 
@@ -259,7 +260,7 @@ def test_dry_run_writes_no_json_entries(settings, monkeypatch):
     monkeypatch.setattr(
         "fuel.management.commands.geocode_fuel_stations.geocode_stations", fake_sync
     )
-    call_command("geocode_fuel_stations", "--provider", "opencage", "--dry-run")
+    call_command("geocode_fuel_stations", "--dry-run")
 
     assert load_coordinates(Path(settings.STATION_COORDINATES_PATH)) == {}
 
@@ -285,7 +286,7 @@ def test_quota_abort_does_not_mark_unprocessed_stations(settings, monkeypatch):
         ],
     )
 
-    call_command("geocode_fuel_stations", "--provider", "opencage")
+    call_command("geocode_fuel_stations")
 
     checkpoint = GeocodingCheckpoint.objects.get(pk=1)
     assert checkpoint.requests_today == 1

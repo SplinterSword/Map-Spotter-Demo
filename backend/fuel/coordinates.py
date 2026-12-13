@@ -100,12 +100,22 @@ def sync_coordinates(path: Path) -> int:
     updated = []
     for source_id, station in stations.items():
         entry = entries[source_id]
-        station.latitude = _parse_decimal(entry.get("latitude"))
-        station.longitude = _parse_decimal(entry.get("longitude"))
-        station.geocoding_status = entry.get("geocoding_status") or station.geocoding_status
-        station.geocoding_provider = entry.get("geocoding_provider")
-        station.geocoding_match_type = entry.get("geocoding_match_type")
-        station.geocoded_at = _parse_datetime(entry.get("geocoded_at"))
+        if entry.get("geocoding_provider") != "opencage":
+            # Legacy centroid entries carry no usable coordinates: normalize
+            # them to a failed OpenCage attempt without fallback coordinates.
+            station.latitude = None
+            station.longitude = None
+            station.geocoding_status = FuelStation.GeocodingStatus.FAILED
+            station.geocoding_provider = "opencage"
+            station.geocoding_match_type = None
+            station.geocoded_at = None
+        else:
+            station.latitude = _parse_decimal(entry.get("latitude"))
+            station.longitude = _parse_decimal(entry.get("longitude"))
+            station.geocoding_status = entry.get("geocoding_status") or station.geocoding_status
+            station.geocoding_provider = "opencage"
+            station.geocoding_match_type = entry.get("geocoding_match_type")
+            station.geocoded_at = _parse_datetime(entry.get("geocoded_at"))
         station.opencage_attempted_at = _parse_datetime(entry.get("opencage_attempted_at"))
         updated.append(station)
 
