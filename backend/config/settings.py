@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "health",
     "fuel",
+    "routing",
 ]
 
 MIDDLEWARE = [
@@ -77,6 +78,9 @@ STATIC_URL = "static/"
 FUEL_CSV_PATH = PROJECT_ROOT / "fuel-prices-for-be-assessment.csv"
 CITY_CENTROIDS_PATH = PROJECT_ROOT / "data" / "us_city_centroids.csv"
 STATION_COORDINATES_PATH = PROJECT_ROOT / "data" / "station_coordinates.json"
+
+OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
+OSRM_TIMEOUT_SECONDS = float(os.environ.get("OSRM_TIMEOUT_SECONDS", "10"))
 
 # OpenCage is used only by the offline enrichment command, never per request.
 OPENCAGE_API_KEY = os.environ.get("OPENCAGE_API_KEY", "")
