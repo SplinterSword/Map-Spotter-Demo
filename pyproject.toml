@@ -25,7 +25,7 @@ package = false
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
 pythonpath = ["backend"]
-testpaths = ["backend/tests"]
+testpaths = ["backend"]
 
 [tool.ruff]
 line-length = 100

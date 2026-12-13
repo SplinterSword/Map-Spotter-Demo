@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "health",
+    "fuel",
 ]
 
 MIDDLEWARE = [
@@ -72,5 +73,7 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+
+FUEL_CSV_PATH = PROJECT_ROOT / "fuel-prices-for-be-assessment.csv"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
