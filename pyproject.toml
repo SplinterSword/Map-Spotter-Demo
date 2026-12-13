@@ -1,0 +1,36 @@
+[project]
+name = "fuel-route-optimizer"
+version = "0.1.0"
+description = "Backend API that minimizes fuel purchase cost along a driving route"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "django==6.1.4",
+    "djangorestframework==3.18.3",
+    "httpx>=0.29,<0.30",
+    "shapely>=2.2,<3",
+    "pyproj>=3.8,<4",
+    "python-dotenv>=1.2,<2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-django>=4.14,<5",
+    "ruff>=0.17.7,<1",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
