@@ -78,6 +78,8 @@ STATIC_URL = "static/"
 FUEL_CSV_PATH = PROJECT_ROOT / "fuel-prices-for-be-assessment.csv"
 STATION_COORDINATES_PATH = PROJECT_ROOT / "data" / "station_coordinates.json"
 
+ROUTE_CORRIDOR_METERS = int(os.environ.get("ROUTE_CORRIDOR_METERS", "10000"))
+
 OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
 OSRM_TIMEOUT_SECONDS = float(os.environ.get("OSRM_TIMEOUT_SECONDS", "10"))
 
