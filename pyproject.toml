@@ -10,6 +10,7 @@ dependencies = [
     "shapely>=2.2,<3",
     "pyproj>=3.8,<4",
     "python-dotenv>=1.2,<2",
+    "opencage>=3.5.1",
 ]
 
 [dependency-groups]

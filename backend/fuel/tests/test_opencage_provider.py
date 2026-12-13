@@ -1,10 +1,15 @@
-"""Tests for the OpenCage adapter — all HTTP is mocked."""
+"""Tests for the SDK-backed OpenCage adapter — no live API calls."""
 
-import asyncio
+from datetime import UTC, datetime
 from decimal import Decimal
 
-import httpx
 import pytest
+from opencage.geocoder import (
+    ForbiddenError,
+    InvalidInputError,
+    NetworkError,
+    RateLimitExceededError,
+)
 
 from fuel.providers.opencage import (
     MATCH_APPROXIMATE,
@@ -55,15 +60,17 @@ def payload(
     }
 
 
-def run(handler, **kwargs):
-    return asyncio.run(
-        geocode_stations(
-            [make_station()],
-            "test-key",
-            transport=httpx.MockTransport(handler),
-            **kwargs,
-        )
-    )
+class FakeGeocoder:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def geocode(self, query, **kwargs):
+        self.calls.append((query, kwargs))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 def test_build_query_strategies():
@@ -136,49 +143,79 @@ def test_classify_handles_empty_results():
     assert outcome.error == "no_us_match"
 
 
-def test_mock_request_returns_coordinates():
-    def handler(request):
-        assert request.url.params["countrycode"] == "us"
-        assert request.url.params["key"] == "test-key"
-        return httpx.Response(200, json=payload())
+def test_quota_reset_is_parsed_from_response():
+    data = payload()
+    reset = int(datetime(2026, 12, 14, tzinfo=UTC).timestamp())
+    data["rate"]["reset"] = reset
 
-    outcome = run(handler)[0]
+    outcome = classify_result(data, "OK", "1")
 
-    assert outcome.status == STATUS_SUCCESS
-    assert outcome.latitude == Decimal("36.5378651")
+    assert outcome.quota_reset_at == datetime.fromtimestamp(reset, tz=UTC)
 
 
-def test_rate_limit_is_retried_with_backoff():
-    calls = []
+def test_geocode_stations_calls_sdk_with_expected_parameters():
+    geocoder = FakeGeocoder([payload()])
 
-    def handler(request):
-        calls.append(request)
-        if len(calls) == 1:
-            return httpx.Response(429, json={"status": {"message": "slow down"}})
-        return httpx.Response(200, json=payload())
+    outcomes = geocode_stations([make_station()], "key", rate_per_second=0, geocoder=geocoder)
 
-    outcome = run(handler)[0]
-
-    assert outcome.status == STATUS_SUCCESS
-    assert outcome.retries == 1
-    assert len(calls) == 2
+    assert outcomes[0].status == STATUS_SUCCESS
+    assert outcomes[0].latitude == Decimal("36.5378651")
+    query, kwargs = geocoder.calls[0]
+    assert query == "WOODSHED OF BIG CABIN, Big Cabin, OK, USA"
+    assert kwargs["countrycode"] == "us"
+    assert kwargs["raw_response"] is True
 
 
-def test_quota_exhaustion_is_reported_without_raising():
-    def handler(request):
-        return httpx.Response(402, json={"status": {"message": "quota exceeded"}})
+def test_rate_limit_exceeded_aborts_batch():
+    geocoder = FakeGeocoder([RateLimitExceededError("quota")])
+    stations = [make_station(), StationQuery("2", "Other", "I-10", "Town", "OK")]
 
-    outcome = run(handler)[0]
+    outcomes = geocode_stations(stations, "key", rate_per_second=0, geocoder=geocoder)
 
-    assert outcome.status == STATUS_FAILED
-    assert outcome.error == "quota_exceeded"
+    assert len(outcomes) == 1
+    assert outcomes[0].error == "quota_exceeded"
+    assert len(geocoder.calls) == 1
 
 
-def test_invalid_json_is_reported():
-    def handler(request):
-        return httpx.Response(200, text="not json")
+def test_quota_floor_stops_before_http_402():
+    data = payload()
+    data["rate"]["remaining"] = 5
+    geocoder = FakeGeocoder([data])
+    stations = [make_station(), StationQuery("2", "Other", "I-10", "Town", "OK")]
 
-    outcome = run(handler)[0]
+    outcomes = geocode_stations(
+        stations, "key", rate_per_second=0, geocoder=geocoder, quota_floor=25
+    )
 
-    assert outcome.status == STATUS_FAILED
-    assert outcome.error == "invalid_json"
+    assert len(outcomes) == 1
+    assert outcomes[0].error == "quota_exceeded"
+    assert outcomes[0].quota_remaining == 5
+    assert len(geocoder.calls) == 1
+
+
+def test_forbidden_aborts_batch():
+    geocoder = FakeGeocoder([ForbiddenError("disabled")])
+
+    outcomes = geocode_stations([make_station()], "key", rate_per_second=0, geocoder=geocoder)
+
+    assert outcomes[0].error == "key_disabled"
+
+
+def test_network_error_marks_failed_and_continues():
+    geocoder = FakeGeocoder([NetworkError("offline"), payload()])
+    stations = [make_station(), StationQuery("2", "Other", "I-10", "Town", "OK")]
+
+    outcomes = geocode_stations(stations, "key", rate_per_second=0, geocoder=geocoder)
+
+    assert outcomes[0].error == "network_error"
+    assert outcomes[1].status == STATUS_SUCCESS
+    assert len(geocoder.calls) == 2
+
+
+def test_invalid_input_marks_failed():
+    geocoder = FakeGeocoder([InvalidInputError("bad")])
+
+    outcomes = geocode_stations([make_station()], "key", rate_per_second=0, geocoder=geocoder)
+
+    assert outcomes[0].status == STATUS_FAILED
+    assert outcomes[0].error == "invalid_input"

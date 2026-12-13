@@ -28,6 +28,7 @@ class FuelStation(models.Model):
     geocoding_provider = models.CharField(max_length=64, null=True, blank=True)
     geocoding_match_type = models.CharField(max_length=64, null=True, blank=True)
     geocoded_at = models.DateTimeField(null=True, blank=True)
+    opencage_attempted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -57,3 +58,23 @@ class FuelStation(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.source_station_id})"
+
+
+class GeocodingCheckpoint(models.Model):
+    """Singleton progress record for resumable OpenCage enrichment."""
+
+    strategy = models.CharField(max_length=64, default="name_city_state")
+    last_station_pk = models.PositiveBigIntegerField(default=0)
+    requests_today = models.PositiveIntegerField(default=0)
+    quota_reset_at = models.DateTimeField(null=True, blank=True)
+    precise_count = models.PositiveIntegerField(default=0)
+    approx_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "geocoding checkpoint"
+        verbose_name_plural = "geocoding checkpoints"
+
+    def __str__(self):
+        return f"Geocoding checkpoint (last station pk={self.last_station_pk})"

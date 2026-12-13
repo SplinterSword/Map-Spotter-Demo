@@ -79,10 +79,8 @@ CITY_CENTROIDS_PATH = PROJECT_ROOT / "data" / "us_city_centroids.csv"
 
 # OpenCage is used only by the offline enrichment command, never per request.
 OPENCAGE_API_KEY = os.environ.get("OPENCAGE_API_KEY", "")
-OPENCAGE_BASE_URL = os.environ.get(
-    "OPENCAGE_BASE_URL", "https://api.opencagedata.com/geocode/v1/json"
-)
 OPENCAGE_RATE_LIMIT_PER_SECOND = float(os.environ.get("OPENCAGE_RATE_LIMIT_PER_SECOND", "1"))
-OPENCAGE_MAX_PARALLEL = int(os.environ.get("OPENCAGE_MAX_PARALLEL", "1"))
+OPENCAGE_DAILY_LIMIT = int(os.environ.get("OPENCAGE_DAILY_LIMIT", "2500"))
+OPENCAGE_SAFETY_MARGIN = int(os.environ.get("OPENCAGE_SAFETY_MARGIN", "25"))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

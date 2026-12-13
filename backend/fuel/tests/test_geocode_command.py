@@ -129,7 +129,7 @@ def test_opencage_persists_coordinates(settings, monkeypatch, capsys):
     settings.OPENCAGE_API_KEY = "test-key"
     station = make_station("1", "Big Cabin", geocoding_provider="geonames_cities500")
 
-    async def fake(stations, api_key, **kwargs):
+    def fake(stations, api_key, **kwargs):
         assert api_key == "test-key"
         assert [query.source_station_id for query in stations] == ["1"]
         return [
@@ -165,7 +165,7 @@ def test_opencage_dry_run_does_not_write(settings, monkeypatch):
         geocoding_status="needs_review",
     )
 
-    async def fake(stations, api_key, **kwargs):
+    def fake(stations, api_key, **kwargs):
         return [
             LookupOutcome(
                 station_id="1",
@@ -197,7 +197,7 @@ def test_opencage_failure_keeps_existing_centroid(settings, monkeypatch):
         longitude=Decimal("-95.200000"),
     )
 
-    async def fake(stations, api_key, **kwargs):
+    def fake(stations, api_key, **kwargs):
         return [LookupOutcome(station_id="1", status="failed", error="low_confidence")]
 
     monkeypatch.setattr("fuel.management.commands.geocode_fuel_stations.geocode_stations", fake)
@@ -214,7 +214,7 @@ def test_opencage_only_targets_stations_on_city_centroids(settings, monkeypatch,
     settings.OPENCAGE_API_KEY = "test-key"
     make_station("1", "Big Cabin", geocoding_provider="opencage")
 
-    async def fake(stations, api_key, **kwargs):
+    def fake(stations, api_key, **kwargs):
         raise AssertionError("no requests should be made")
 
     monkeypatch.setattr("fuel.management.commands.geocode_fuel_stations.geocode_stations", fake)

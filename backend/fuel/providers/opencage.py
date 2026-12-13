@@ -1,21 +1,29 @@
-"""OpenCage geocoding adapter for offline station enrichment.
+"""OpenCage geocoding adapter built on the official Python SDK.
 
-OpenCage deliberately accepts one location per request; large datasets are
-processed with paced parallel requests. This module has no Django dependency
-and is fully mockable with ``httpx.MockTransport``.
-
-Reference: https://opencagedata.com/api (retrieved via Context7).
+The SDK handles HTTP, encoding, JSON parsing and API error codes. This module
+only adds station query construction, conservative match classification and
+sequential pacing for the free trial's 1 request/second limit. It has no
+Django dependency and is mockable by injecting a fake geocoder.
 """
 
-import asyncio
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
-import httpx
+from opencage.geocoder import (
+    ForbiddenError,
+    InvalidInputError,
+    NetworkError,
+    NetworkTimeoutError,
+    NotAuthorizedError,
+    OpenCageGeocode,
+    RateLimitExceededError,
+    UnknownError,
+)
 
 PROVIDER_NAME = "opencage"
-DEFAULT_BASE_URL = "https://api.opencagedata.com/geocode/v1/json"
 
 STATUS_SUCCESS = "success"
 STATUS_NEEDS_REVIEW = "needs_review"
@@ -30,10 +38,6 @@ MATCH_APPROXIMATE = "opencage_approx"
 PRECISE_TYPES = frozenset(
     {"fuel", "shop", "amenity", "business", "building", "house", "road", "place"}
 )
-
-BACKOFF_SECONDS = 0.5
-MAX_RATE_LIMIT_RETRIES = 2
-MAX_TRANSPORT_RETRIES = 1
 
 
 class StationLike(Protocol):
@@ -55,8 +59,8 @@ class LookupOutcome:
     match_type: str | None = None
     formatted: str | None = None
     error: str | None = None
-    retries: int = 0
     quota_remaining: int | None = None
+    quota_reset_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -95,10 +99,8 @@ def _as_decimal(value: object) -> Decimal | None:
         return None
 
 
-def classify_result(
-    payload: dict, station_state: str, station_id: str, retries: int = 0
-) -> LookupOutcome:
-    """Apply conservative quality rules to one OpenCage response."""
+def classify_result(payload: dict, station_state: str, station_id: str) -> LookupOutcome:
+    """Apply conservative quality rules to one raw OpenCage response."""
     results = payload.get("results") or []
     rate = payload.get("rate") or {}
     try:
@@ -106,12 +108,20 @@ def classify_result(
     except KeyError, TypeError, ValueError:
         quota = None
 
+    quota_reset = None
+    try:
+        reset_value = rate.get("reset")
+        if reset_value is not None:
+            quota_reset = datetime.fromtimestamp(int(reset_value), tz=UTC)
+    except TypeError, ValueError, OverflowError, OSError:
+        quota_reset = None
+
     failure = LookupOutcome(
         station_id=station_id,
         status=STATUS_FAILED,
         error="no_us_match",
-        retries=retries,
         quota_remaining=quota,
+        quota_reset_at=quota_reset,
     )
     if not results:
         return failure
@@ -131,8 +141,8 @@ def classify_result(
             station_id=station_id,
             status=STATUS_FAILED,
             error="state_mismatch",
-            retries=retries,
             quota_remaining=quota,
+            quota_reset_at=quota_reset,
         )
 
     geometry = best.get("geometry") or {}
@@ -148,8 +158,8 @@ def classify_result(
             station_id=station_id,
             status=STATUS_FAILED,
             error="invalid_coordinates",
-            retries=retries,
             quota_remaining=quota,
+            quota_reset_at=quota_reset,
         )
 
     try:
@@ -167,8 +177,8 @@ def classify_result(
             station_id=station_id,
             status=STATUS_FAILED,
             error="low_confidence",
-            retries=retries,
             quota_remaining=quota,
+            quota_reset_at=quota_reset,
         )
 
     return LookupOutcome(
@@ -178,148 +188,90 @@ def classify_result(
         longitude=longitude,
         match_type=match_type,
         formatted=str(best.get("formatted") or ""),
-        retries=retries,
         quota_remaining=quota,
+        quota_reset_at=quota_reset,
     )
 
 
-class _Pacer:
-    """Space out request starts to stay within the plan's requests/second."""
-
-    def __init__(self, rate_per_second: float):
-        self.interval = 1.0 / rate_per_second if rate_per_second > 0 else 0.0
-        self.lock = asyncio.Lock()
-        self.next_at = 0.0
-
-    async def wait(self) -> None:
-        if not self.interval:
-            return
-        async with self.lock:
-            loop = asyncio.get_running_loop()
-            now = loop.time()
-            delay = self.next_at - now
-            if delay > 0:
-                await asyncio.sleep(delay)
-                now = loop.time()
-            self.next_at = now + self.interval
-
-
-async def geocode_stations(
+def geocode_stations(
     stations: list[StationQuery],
     api_key: str,
     *,
-    base_url: str = DEFAULT_BASE_URL,
     rate_per_second: float = 1.0,
-    parallelism: int = 1,
     query_strategy: str = "name_city_state",
-    timeout_seconds: float = 20.0,
-    transport: httpx.AsyncBaseTransport | None = None,
+    geocoder: OpenCageGeocode | None = None,
+    quota_floor: int | None = None,
 ) -> list[LookupOutcome]:
-    """Geocode every station with paced, bounded parallel requests."""
-    abort = asyncio.Event()
-    pacer = _Pacer(rate_per_second)
-    semaphore = asyncio.Semaphore(max(1, parallelism))
-    timeout = httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds))
-    limits = httpx.Limits(max_connections=max(1, parallelism))
+    """Geocode stations sequentially, paced to the plan's request rate."""
+    if geocoder is None:
+        geocoder = OpenCageGeocode(api_key)
+    interval = 1.0 / rate_per_second if rate_per_second > 0 else 0.0
 
-    async with httpx.AsyncClient(timeout=timeout, limits=limits, transport=transport) as client:
-        tasks = [
-            _lookup(
-                client,
-                station,
-                api_key,
-                base_url,
-                pacer,
-                semaphore,
-                abort,
-                query_strategy,
+    outcomes: list[LookupOutcome] = []
+    for index, station in enumerate(stations):
+        if index and interval:
+            time.sleep(interval)
+        try:
+            payload = geocoder.geocode(
+                build_query(station, query_strategy),
+                countrycode="us",
+                limit=5,
+                language="en",
+                no_annotations=1,
+                raw_response=True,
             )
-            for station in stations
-        ]
-        return await asyncio.gather(*tasks)
-
-
-async def _lookup(
-    client: httpx.AsyncClient,
-    station: StationQuery,
-    api_key: str,
-    base_url: str,
-    pacer: _Pacer,
-    semaphore: asyncio.Semaphore,
-    abort: asyncio.Event,
-    strategy: str,
-) -> LookupOutcome:
-    if abort.is_set():
-        return LookupOutcome(
-            station_id=station.source_station_id,
-            status=STATUS_FAILED,
-            error="aborted",
-        )
-
-    params = {
-        "q": build_query(station, strategy),
-        "key": api_key,
-        "countrycode": "us",
-        "limit": 5,
-        "language": "en",
-    }
-    retries = 0
-
-    async with semaphore:
-        while True:
-            await pacer.wait()
-            if abort.is_set():
-                return LookupOutcome(
+        except RateLimitExceededError:
+            outcomes.append(
+                LookupOutcome(
                     station_id=station.source_station_id,
                     status=STATUS_FAILED,
-                    error="aborted",
-                    retries=retries,
+                    error="quota_exceeded",
                 )
-            try:
-                response = await client.get(base_url, params=params)
-            except httpx.TimeoutException, httpx.TransportError:
-                if retries < MAX_TRANSPORT_RETRIES:
-                    retries += 1
-                    await asyncio.sleep(BACKOFF_SECONDS * retries)
-                    continue
-                return LookupOutcome(
+            )
+            break
+        except ForbiddenError, NotAuthorizedError:
+            outcomes.append(
+                LookupOutcome(
                     station_id=station.source_station_id,
                     status=STATUS_FAILED,
-                    error="transport_error",
-                    retries=retries,
+                    error="key_disabled",
                 )
+            )
+            break
+        except NetworkTimeoutError, NetworkError, UnknownError:
+            outcomes.append(
+                LookupOutcome(
+                    station_id=station.source_station_id,
+                    status=STATUS_FAILED,
+                    error="network_error",
+                )
+            )
+            continue
+        except InvalidInputError:
+            outcomes.append(
+                LookupOutcome(
+                    station_id=station.source_station_id,
+                    status=STATUS_FAILED,
+                    error="invalid_input",
+                )
+            )
+            continue
+        outcome = classify_result(payload, station.state, station.source_station_id)
+        if (
+            quota_floor is not None
+            and outcome.quota_remaining is not None
+            and outcome.quota_remaining <= quota_floor
+        ):
+            outcomes.append(
+                LookupOutcome(
+                    station_id=station.source_station_id,
+                    status=STATUS_FAILED,
+                    error="quota_exceeded",
+                    quota_remaining=outcome.quota_remaining,
+                    quota_reset_at=outcome.quota_reset_at,
+                )
+            )
+            break
+        outcomes.append(outcome)
 
-            status_code = response.status_code
-            if status_code in (402, 403):
-                abort.set()
-                return LookupOutcome(
-                    station_id=station.source_station_id,
-                    status=STATUS_FAILED,
-                    error="quota_exceeded" if status_code == 402 else "key_disabled",
-                    retries=retries,
-                )
-            if status_code == 429 and retries < MAX_RATE_LIMIT_RETRIES:
-                retries += 1
-                await asyncio.sleep(BACKOFF_SECONDS * (2**retries))
-                continue
-            if status_code >= 500 and retries < MAX_TRANSPORT_RETRIES:
-                retries += 1
-                await asyncio.sleep(BACKOFF_SECONDS * retries)
-                continue
-            if status_code != 200:
-                return LookupOutcome(
-                    station_id=station.source_station_id,
-                    status=STATUS_FAILED,
-                    error=f"http_{status_code}",
-                    retries=retries,
-                )
-            try:
-                payload = response.json()
-            except ValueError:
-                return LookupOutcome(
-                    station_id=station.source_station_id,
-                    status=STATUS_FAILED,
-                    error="invalid_json",
-                    retries=retries,
-                )
-            return classify_result(payload, station.state, station.source_station_id, retries)
+    return outcomes
