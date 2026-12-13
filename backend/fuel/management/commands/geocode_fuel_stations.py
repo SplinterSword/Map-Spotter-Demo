@@ -184,6 +184,27 @@ class Command(BaseCommand):
             return
 
         queries = [StationQuery.from_station(station) for station in stations]
+        by_id = {station.source_station_id: station for station in stations}
+
+        # Flush every completed attempt to the JSON artifact immediately so
+        # progress is visible (and crash-safe) during long daily batches.
+        merged = load_coordinates(coordinates_path) if not options["dry_run"] else {}
+
+        def apply_outcome(station, outcome):
+            station.opencage_attempted_at = now
+            if outcome.status in (STATUS_SUCCESS, STATUS_NEEDS_REVIEW):
+                station.latitude = outcome.latitude
+                station.longitude = outcome.longitude
+                station.geocoding_status = outcome.status
+                station.geocoding_provider = "opencage"
+                station.geocoding_match_type = outcome.match_type
+                station.geocoded_at = now
+
+        def record_outcome(query, outcome):
+            station = by_id[query.source_station_id]
+            apply_outcome(station, outcome)
+            merged[station.source_station_id] = station_entry(station)
+            export_coordinates(coordinates_path, merged)
 
         self.stderr.write(
             f"Starting {len(queries)} SDK requests at "
@@ -196,6 +217,7 @@ class Command(BaseCommand):
             rate_per_second=settings.OPENCAGE_RATE_LIMIT_PER_SECOND,
             query_strategy=strategy,
             quota_floor=settings.OPENCAGE_SAFETY_MARGIN,
+            on_outcome=None if options["dry_run"] else record_outcome,
         )
         elapsed = time.monotonic() - started
 
@@ -205,20 +227,14 @@ class Command(BaseCommand):
         )
         active = outcomes[:abort_index]
 
-        by_id = {station.source_station_id: station for station in stations}
         counts = Counter(outcome.status for outcome in active)
         errors = Counter(outcome.error for outcome in active if outcome.error)
+        # Re-applying is idempotent; the DB write must not depend on the
+        # adapter having invoked the JSON-flush callback.
         updated = []
         for outcome in active:
             station = by_id[outcome.station_id]
-            station.opencage_attempted_at = now
-            if outcome.status in (STATUS_SUCCESS, STATUS_NEEDS_REVIEW):
-                station.latitude = outcome.latitude
-                station.longitude = outcome.longitude
-                station.geocoding_status = outcome.status
-                station.geocoding_provider = "opencage"
-                station.geocoding_match_type = outcome.match_type
-                station.geocoded_at = now
+            apply_outcome(station, outcome)
             updated.append(station)
 
         reset_at = next(
@@ -235,10 +251,6 @@ class Command(BaseCommand):
         )
 
         if not options["dry_run"]:
-            merged = load_coordinates(coordinates_path)
-            for station in updated:
-                merged[station.source_station_id] = station_entry(station)
-            export_coordinates(coordinates_path, merged)
             with transaction.atomic():
                 if updated:
                     FuelStation.objects.bulk_update(updated, UPDATED_FIELDS)

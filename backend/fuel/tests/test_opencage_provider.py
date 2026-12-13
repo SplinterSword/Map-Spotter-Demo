@@ -193,6 +193,27 @@ def test_quota_floor_stops_before_http_402():
     assert len(geocoder.calls) == 1
 
 
+def test_on_outcome_called_per_attempt_but_not_on_abort():
+    geocoder = FakeGeocoder([payload(), NetworkError("offline"), RateLimitExceededError("quota")])
+    stations = [
+        make_station(),
+        StationQuery("2", "Other", "I-10", "Town", "OK"),
+        StationQuery("3", "Third", "I-10", "Town", "OK"),
+    ]
+    seen = []
+
+    outcomes = geocode_stations(
+        stations,
+        "key",
+        rate_per_second=0,
+        geocoder=geocoder,
+        on_outcome=lambda query, outcome: seen.append((query.source_station_id, outcome.status)),
+    )
+
+    assert seen == [("1", STATUS_SUCCESS), ("2", STATUS_FAILED)]
+    assert outcomes[-1].error == "quota_exceeded"
+
+
 def test_forbidden_aborts_batch():
     geocoder = FakeGeocoder([ForbiddenError("disabled")])
 

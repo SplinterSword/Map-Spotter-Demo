@@ -7,6 +7,7 @@ Django dependency and is mockable by injecting a fake geocoder.
 """
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -201,13 +202,25 @@ def geocode_stations(
     query_strategy: str = "name_city_state",
     geocoder: OpenCageGeocode | None = None,
     quota_floor: int | None = None,
+    on_outcome: Callable[[StationQuery, LookupOutcome], None] | None = None,
 ) -> list[LookupOutcome]:
-    """Geocode stations sequentially, paced to the plan's request rate."""
+    """Geocode stations sequentially, paced to the plan's request rate.
+
+    ``on_outcome`` (when given) is invoked with each completed attempt before
+    the next request starts, so callers can flush progress incrementally.
+    Quota/key aborts are not reported through it.
+    """
     if geocoder is None:
         geocoder = OpenCageGeocode(api_key)
     interval = 1.0 / rate_per_second if rate_per_second > 0 else 0.0
 
     outcomes: list[LookupOutcome] = []
+
+    def emit(station: StationQuery, outcome: LookupOutcome) -> None:
+        outcomes.append(outcome)
+        if on_outcome is not None:
+            on_outcome(station, outcome)
+
     for index, station in enumerate(stations):
         if index and interval:
             time.sleep(interval)
@@ -239,21 +252,23 @@ def geocode_stations(
             )
             break
         except NetworkTimeoutError, NetworkError, UnknownError:
-            outcomes.append(
+            emit(
+                station,
                 LookupOutcome(
                     station_id=station.source_station_id,
                     status=STATUS_FAILED,
                     error="network_error",
-                )
+                ),
             )
             continue
         except InvalidInputError:
-            outcomes.append(
+            emit(
+                station,
                 LookupOutcome(
                     station_id=station.source_station_id,
                     status=STATUS_FAILED,
                     error="invalid_input",
-                )
+                ),
             )
             continue
         outcome = classify_result(payload, station.state, station.source_station_id)
@@ -272,6 +287,6 @@ def geocode_stations(
                 )
             )
             break
-        outcomes.append(outcome)
+        emit(station, outcome)
 
     return outcomes

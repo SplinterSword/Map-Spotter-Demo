@@ -8,7 +8,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from fuel.coordinates import export_coordinates
+from fuel.coordinates import export_coordinates, load_coordinates
 from fuel.models import FuelStation, GeocodingCheckpoint
 from fuel.providers.opencage import (
     STATUS_FAILED,
@@ -220,6 +220,48 @@ def test_quota_reset_from_response_is_persisted(settings, monkeypatch):
     call_command("geocode_fuel_stations", "--provider", "opencage")
 
     assert GeocodingCheckpoint.objects.get(pk=1).quota_reset_at == reset_at
+
+
+@pytest.mark.django_db
+def test_json_is_flushed_after_each_entry(settings, monkeypatch):
+    settings.OPENCAGE_API_KEY = "test-key"
+    make_station("1")
+    make_station("2")
+    path = Path(settings.STATION_COORDINATES_PATH)
+    snapshots = []
+
+    def fake_sync(stations, api_key, **kwargs):
+        results = []
+        for query in stations:
+            if kwargs.get("on_outcome") is not None:
+                kwargs["on_outcome"](query, success(query))
+            results.append(success(query))
+            snapshots.append(set(load_coordinates(path)))
+        return results
+
+    monkeypatch.setattr(
+        "fuel.management.commands.geocode_fuel_stations.geocode_stations", fake_sync
+    )
+    call_command("geocode_fuel_stations", "--provider", "opencage")
+
+    assert snapshots == [{"1"}, {"1", "2"}]
+
+
+@pytest.mark.django_db
+def test_dry_run_writes_no_json_entries(settings, monkeypatch):
+    settings.OPENCAGE_API_KEY = "test-key"
+    make_station("1")
+
+    def fake_sync(stations, api_key, **kwargs):
+        assert kwargs.get("on_outcome") is None
+        return [success(query) for query in stations]
+
+    monkeypatch.setattr(
+        "fuel.management.commands.geocode_fuel_stations.geocode_stations", fake_sync
+    )
+    call_command("geocode_fuel_stations", "--provider", "opencage", "--dry-run")
+
+    assert load_coordinates(Path(settings.STATION_COORDINATES_PATH)) == {}
 
 
 @pytest.mark.django_db

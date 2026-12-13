@@ -1,4 +1,23 @@
 {
-  "stations": {},
+  "stations": {
+    "7": {
+      "geocoded_at": "2026-12-13T11:29:34.394775Z",
+      "geocoding_match_type": "opencage_approx",
+      "geocoding_provider": "opencage",
+      "geocoding_status": "needs_review",
+      "latitude": "36.533954",
+      "longitude": "-95.224568",
+      "opencage_attempted_at": "2026-12-13T11:29:34.394775Z"
+    },
+    "9": {
+      "geocoded_at": "2026-12-13T11:29:34.394775Z",
+      "geocoding_match_type": "opencage_precise",
+      "geocoding_provider": "opencage",
+      "geocoding_status": "success",
+      "latitude": "44.0192074",
+      "longitude": "-90.5019484",
+      "opencage_attempted_at": "2026-12-13T11:29:34.394775Z"
+    }
+  },
   "version": 1
 }
