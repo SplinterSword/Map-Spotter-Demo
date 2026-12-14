@@ -44,12 +44,7 @@ A backend-only assessment project: one API endpoint that chains CSV import, coor
 - US-only start and destination; each endpoint is given as coordinates or a US address.
 - The vehicle starts with a **full 50-gallon tank**. That fuel is already owned, so its historical cost is **excluded** from `fuel_cost_during_trip`.
 - **500-mile maximum range**, **10 MPG**, 50-gallon tank; every leg is checked including its estimated detour.
-- Purchases are discretized in **0.5-gallon increments**. The result is optimal *within that approved model*, not with continuous quantities.
-- A station detour is estimated as **twice its lateral distance** from the route — an approximation, not a real road-network distance.
-- **One OSRM driving route** is used; alternative-route comparison is out of scope.
-- Station coordinates come only from **OpenCage**. A failed lookup has no coordinates and there is no centroid fallback.
 - Fuel prices are the supplied CSV snapshot (USD, static); stations are assumed accessible and open.
-- Address geocoding results are cached; an uncached request uses at most **2 geocoding calls + 1 OSRM call**, and no geocoding happens per station or per API request for stations.
 
 ## Challenges I faced
 
