@@ -4,7 +4,7 @@ A Django REST API that returns a driving route between two US locations and choo
 
 ## Demo video
 
-_Add Loom link here (5 minutes maximum)._
+[Loom Link](https://www.loom.com/share/0ded819653f24d63a2b73b5cfef91470)
 
 ## What this is
 
