@@ -54,7 +54,6 @@
               "  const stops = json.fuel_stops;",
               "  for (let i = 1; i < stops.length; i++)",
               "    pm.expect(stops[i].distance_from_start_miles).to.be.at.least(stops[i-1].distance_from_start_miles);",
-              "  pm.expect(json.optimization.objective).to.eql('minimize_fuel_purchase_cost');",
               "});"
             ]
           }
@@ -198,7 +197,7 @@
             ""
           ]
         },
-        "description": "The documented smoke route (~790 mi). Reports candidates_considered and stops in the optimization block."
+        "description": "The documented smoke route (~790 mi). Returns route geometry, cost-optimized stops, and fuel cost."
       },
       "response": []
     },

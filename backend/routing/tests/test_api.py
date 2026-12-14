@@ -93,9 +93,7 @@ def test_happy_path_returns_cost_optimized_plan(monkeypatch):
     assert body["fuel_cost_during_trip"] == "90.00"
     assert body["fuel_consumed_gallons"] == 80.0
     assert body["currency"] == "USD"
-    assert body["optimization"]["objective"] == "minimize_fuel_purchase_cost"
-    assert body["optimization"]["status"] == "optimal_within_discretized_model"
-    assert body["optimization"]["candidates_considered"] == 1
+    assert "optimization" not in body
 
 
 @pytest.mark.django_db

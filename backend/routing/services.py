@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from fuel.geospatial import find_candidates
-from fuel.optimizer import FUEL_INCREMENT_GALLONS, StopInput, optimize
+from fuel.optimizer import StopInput, optimize
 from fuel.services import list_opencage_stations
 
 from routing.providers.osrm import Coordinate, get_route
@@ -108,21 +108,4 @@ def optimize_route(start: Coordinate, destination: Coordinate, *, transport=None
         "fuel_consumed_gallons": float(result.fuel_consumed_gallons),
         "ending_fuel_gallons": float(result.ending_fuel_gallons),
         "currency": "USD",
-        "optimization": {
-            "objective": "minimize_fuel_purchase_cost",
-            "status": "optimal_within_discretized_model",
-            "fuel_quantity_increment_gallons": str(FUEL_INCREMENT_GALLONS),
-            "candidates_considered": len(candidates),
-            "assumptions": [
-                "Vehicle starts with a full 50-gallon tank; its cost is "
-                "excluded from fuel_cost_during_trip.",
-                "Fuel purchases are optimized to minimize total purchase "
-                "cost using each station's retail price.",
-                "Fuel quantities are discretized in 0.5-gallon increments; "
-                "the result is optimal within that model.",
-                "Station detours are estimated as twice the lateral distance from the route.",
-                "Station coordinates come from locally stored OpenCage "
-                "geocoding; no per-request geocoding occurs.",
-            ],
-        },
     }
