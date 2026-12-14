@@ -22,12 +22,8 @@ A backend-only assessment project: one API endpoint that chains CSV import, coor
 | HTTP client | HTTPX 0.29.0 | Calls to OSRM and OpenCage |
 | Geocoding | OpenCage SDK (`opencage` 3.5.1) | Station + address geocoding |
 | Geospatial | Shapely 2.2.0 + pyproj 3.8.0 | Projection, route/station matching, geodesic distances |
-| CSV | Python standard `csv` | Dataset import |
-| Money | `Decimal` | Exact price/cost arithmetic |
 | Database | SQLite | Local persistent station/cache data |
-| Config | `python-dotenv` 1.2.4 | `.env` loading |
 | Tests | pytest 9.2.0 + pytest-django 4.14.0 | Unit + mocked API tests |
-| Lint/format | Ruff 0.17.7 | Code quality |
 | API examples | Postman collection | Demonstrable requests and assertions |
 
 ## What the assessment asks for
