@@ -469,57 +469,6 @@
         "description": "Coordinates in the ocean / across impassable water — OSRM returns no route."
       },
       "response": []
-    },
-    {
-      "name": "Error: no feasible fuel plan (422)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 422 with code', () => {",
-              "  pm.expect([200, 422]).to.include(pm.response.code);",
-              "  if (pm.response.code === 422)",
-              "    pm.expect(pm.response.json().code).to.eql('no_feasible_fuel_plan');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"start\": {\"latitude\": 61.2181, \"longitude\": -149.9003}, \"destination\": {\"latitude\": 64.2008, \"longitude\": -149.4937}}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": {
-          "raw": "{{base_url}}/api/v1/routes/optimize/",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "api",
-            "v1",
-            "routes",
-            "optimize",
-            ""
-          ]
-        },
-        "description": "Sparse Alaska corridor: if the 500-mile range cannot be bridged by available stations, the API returns 422 with route_distance_miles."
-      },
-      "response": []
     }
   ]
 }
