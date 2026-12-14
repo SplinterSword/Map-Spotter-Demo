@@ -103,6 +103,14 @@ def get_route(
                     continue
                 raise ProviderUnavailableError(f"OSRM returned HTTP {response.status_code}")
             if response.status_code != 200:
+                # OSRM may report NoRoute with a non-200 HTTP status; the
+                # response body is authoritative for provider error codes.
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and payload.get("code") == "NoRoute":
+                    raise RouteNotFoundError("OSRM found no route between the coordinates")
                 raise ProviderError(f"OSRM returned HTTP {response.status_code}")
             return _parse_route(response)
 

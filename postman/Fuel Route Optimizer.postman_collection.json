@@ -195,7 +195,7 @@
         "header": [{"key": "Content-Type", "value": "application/json"}],
         "body": {
           "mode": "raw",
-          "raw": "{\"start\": {\"latitude\": 0, \"longitude\": 0}, \"destination\": {\"latitude\": 0, \"longitude\": 179}}",
+          "raw": "{\"start\": {\"latitude\": 0, \"longitude\": -140}, \"destination\": {\"latitude\": 0, \"longitude\": 140}}",
           "options": {"raw": {"language": "json"}}
         },
         "url": {

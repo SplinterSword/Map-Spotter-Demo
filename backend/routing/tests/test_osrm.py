@@ -99,6 +99,16 @@ def test_no_route_maps_to_route_not_found():
     assert len(calls) == 1
 
 
+def test_no_route_with_http_400_maps_to_route_not_found():
+    transport, calls = make_transport(
+        lambda req, n: httpx.Response(400, json={"code": "NoRoute", "message": "Impossible route"})
+    )
+
+    with pytest.raises(RouteNotFoundError):
+        get_route(START, DESTINATION, transport=transport)
+    assert len(calls) == 1
+
+
 def test_other_error_codes_map_to_provider_error():
     transport, calls = make_transport(
         lambda req, n: httpx.Response(200, json={"code": "InvalidQuery"})
