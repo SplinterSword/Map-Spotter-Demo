@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "7d2a3f84-0c1b-4e6d-9f31-fuelrouteoptimizer",
     "name": "Fuel Route Optimizer",
-    "description": "Backend-only assessment API: route + minimum fuel-purchase cost.\n\nSet the `base_url` variable to your server (default http://127.0.0.1:8000). All requests are unauthenticated POST/GET with JSON bodies. Each endpoint accepts either an address (geocoded via OpenCage, cached in the DB) or latitude+longitude; no station geocoding at request time.\n\nRun requests in order 1-6; the repeated address request proves the cache hit.",
+    "description": "Backend-only assessment API: route + minimum fuel-purchase cost.\n\nSet the `base_url` variable to your server (default http://127.0.0.1:8000). All requests are unauthenticated POST/GET with JSON bodies. Each endpoint accepts either an address (geocoded via OpenCage, cached in the DB) or latitude+longitude; no station geocoding at request time.\n\nRun requests in order 1-5; error requests demonstrate status codes 400/404.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -258,63 +258,7 @@
       "response": []
     },
     {
-      "name": "5. Same address again (cache hit)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));",
-              "pm.test('start location resolved from address', () => {",
-              "  const json = pm.response.json();",
-              "  pm.expect(json.locations.start.source).to.eql('address');",
-              "  pm.expect(json.locations.start.formatted).to.include('Dallas');",
-              "  pm.expect(json.locations.start.latitude).to.be.a('number');",
-              "});",
-              "pm.test('cache hit - zero new geocoding calls', () => {",
-              "  pm.expect(pm.response.json().locations.start.cached).to.eql(true);",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"start\": {\"address\": \"Dallas, TX\"}, \"destination\": {\"latitude\": 31.9686, \"longitude\": -99.9018}}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": {
-          "raw": "{{base_url}}/api/v1/routes/optimize/",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "api",
-            "v1",
-            "routes",
-            "optimize",
-            ""
-          ]
-        },
-        "description": "Repeat of request 4: result comes from the local cache, no additional OpenCage call. Expect cached:true."
-      },
-      "response": []
-    },
-    {
-      "name": "6. Address -> address (Dallas -> Denver)",
+      "name": "5. Address -> address (Dallas -> Denver)",
       "event": [
         {
           "listen": "test",

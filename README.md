@@ -90,7 +90,7 @@ Checks: `uv run pytest -q` (159 passing), `uv run ruff check .`, `uv run ruff fo
 
 I created a ready-to-run collection at [`postman/Fuel Route Optimizer.postman_collection.json`](postman/Fuel%20Route%20Optimizer.postman_collection.json).
 
-To use it: start the server (`uv run python backend/manage.py runserver`), then in Postman choose **File → Import** and select that file. Check the collection's `base_url` variable (default `http://127.0.0.1:8000`). Run the requests in order: health check → coordinate routes 1–3 → address routes 4–6 (request 5 repeats the same address to show the cache hit) → error cases. Each request has built-in assertions for status codes, GeoJSON shape, two-decimal costs, and error `code` values; use **Run collection** to see pass/fail results.
+To use it: start the server (`uv run python backend/manage.py runserver`), then in Postman choose **File → Import** and select that file. Check the collection's `base_url` variable (default `http://127.0.0.1:8000`). Run the requests in order: health check → coordinate routes 1–3 → address routes 4–5 → error cases. Each request has built-in assertions for status codes, GeoJSON shape, two-decimal costs, and error `code` values; use **Run collection** to see pass/fail results.
 
 ## Key things to know
 
