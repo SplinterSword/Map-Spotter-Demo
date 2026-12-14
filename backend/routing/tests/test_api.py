@@ -6,6 +6,12 @@ from decimal import Decimal
 import pytest
 from django.test import Client
 from fuel.models import FuelStation
+from locations.providers.opencage import (
+    AmbiguousLocation,
+    GeocodingUnavailableError,
+    LocationNotFoundError,
+    LocationOutsideUS,
+)
 
 from routing.exceptions import (
     ProviderError,
@@ -179,3 +185,99 @@ def test_infeasible_plan_returns_422(monkeypatch):
     body = response.json()
     assert body["code"] == "no_feasible_fuel_plan"
     assert body["route_distance_miles"] == pytest.approx(800.0)
+
+
+def patch_geocode(monkeypatch, calls, error=None):
+    from decimal import Decimal
+
+    from locations.providers.opencage import ResolvedLocation
+
+    def fake(address):
+        calls.append(address)
+        if error is not None:
+            raise error
+        return ResolvedLocation(
+            latitude=Decimal("32.7767"),
+            longitude=Decimal("-96.7970"),
+            formatted="Dallas, TX, USA",
+            match_type="city",
+            confidence=8,
+        )
+
+    monkeypatch.setattr("locations.services.geocode_address", fake)
+
+
+ADDRESS_REQUEST = {
+    "start": {"address": "Dallas, TX"},
+    "destination": {"latitude": 31.9686, "longitude": -99.9018},
+}
+
+
+@pytest.mark.django_db
+def test_address_request_resolves_and_caches(monkeypatch):
+    patch_route(monkeypatch, fake_route(300.0))
+    calls = []
+    patch_geocode(monkeypatch, calls)
+    seed_station("100", -95.0)
+
+    first = post(Client(), ADDRESS_REQUEST)
+    second = post(Client(), ADDRESS_REQUEST)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert len(calls) == 1
+    body = second.json()
+    assert body["locations"]["start"]["source"] == "address"
+    assert body["locations"]["start"]["cached"] is True
+    assert body["locations"]["start"]["formatted"] == "Dallas, TX, USA"
+    assert body["locations"]["destination"]["source"] == "coordinates"
+
+
+@pytest.mark.django_db
+def test_coordinates_request_never_geocodes(monkeypatch):
+    patch_route(monkeypatch, fake_route(300.0))
+    calls = []
+    patch_geocode(monkeypatch, calls)
+    seed_station("100", -95.0)
+
+    response = post(Client())
+
+    assert response.status_code == 200
+    assert calls == []
+    assert response.json()["locations"]["start"]["source"] == "coordinates"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "start": {"address": "Dallas, TX", "latitude": 32.7, "longitude": -96.8},
+            "destination": {"latitude": 40.0, "longitude": -90.0},
+        },
+        {"start": {"latitude": 32.7}, "destination": {"latitude": 40.0, "longitude": -90.0}},
+        {"start": {}, "destination": {"latitude": 40.0, "longitude": -90.0}},
+    ],
+)
+def test_invalid_location_forms_return_400(payload):
+    assert post(Client(), payload).status_code == 400
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        (LocationNotFoundError("none"), "location_not_found"),
+        (LocationOutsideUS("outside"), "location_outside_us"),
+        (AmbiguousLocation("ambiguous"), "ambiguous_location"),
+        (GeocodingUnavailableError("down"), "geocoding_unavailable"),
+    ],
+)
+def test_geocoding_errors_return_expected_status(monkeypatch, error, code):
+    calls = []
+    patch_geocode(monkeypatch, calls, error=error)
+
+    response = post(Client(), ADDRESS_REQUEST)
+
+    expected = 502 if code == "geocoding_unavailable" else 400
+    assert response.status_code == expected
+    assert response.json()["code"] == code

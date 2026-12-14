@@ -1,6 +1,13 @@
 """API views for route optimization."""
 
 from fuel.geospatial import InvalidRouteGeometryError
+from locations.providers.opencage import (
+    AmbiguousLocation,
+    GeocodingUnavailableError,
+    LocationNotFoundError,
+    LocationOutsideUS,
+)
+from locations.services import resolve_location
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -30,19 +37,26 @@ class OptimizeRouteView(APIView):
     def post(self, request):
         serializer = OptimizeRouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        start_data = serializer.validated_data["start"]
-        destination_data = serializer.validated_data["destination"]
+        try:
+            start = resolve_location(serializer.validated_data["start"])
+            destination = resolve_location(serializer.validated_data["destination"])
+        except LocationNotFoundError as exc:
+            return _error("location_not_found", str(exc), 400)
+        except LocationOutsideUS as exc:
+            return _error("location_outside_us", str(exc), 400)
+        except AmbiguousLocation as exc:
+            return _error("ambiguous_location", str(exc), 400)
+        except GeocodingUnavailableError:
+            return _error(
+                "geocoding_unavailable",
+                "The geocoding service is currently unavailable.",
+                502,
+            )
 
         try:
             payload = optimize_route(
-                Coordinate(
-                    latitude=start_data["latitude"],
-                    longitude=start_data["longitude"],
-                ),
-                Coordinate(
-                    latitude=destination_data["latitude"],
-                    longitude=destination_data["longitude"],
-                ),
+                Coordinate(latitude=start.latitude, longitude=start.longitude),
+                Coordinate(latitude=destination.latitude, longitude=destination.longitude),
             )
         except FuelDataUnavailableError:
             return _error(
@@ -82,4 +96,22 @@ class OptimizeRouteView(APIView):
                 "The routing service returned an error.",
                 502,
             )
+        payload["locations"] = {
+            "start": {
+                "source": start.source,
+                "query": start.query,
+                "formatted": start.formatted,
+                "cached": start.cached,
+                "latitude": start.latitude,
+                "longitude": start.longitude,
+            },
+            "destination": {
+                "source": destination.source,
+                "query": destination.query,
+                "formatted": destination.formatted,
+                "cached": destination.cached,
+                "latitude": destination.latitude,
+                "longitude": destination.longitude,
+            },
+        }
         return Response(payload)

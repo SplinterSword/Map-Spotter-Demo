@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "health",
     "fuel",
     "routing",
+    "locations",
 ]
 
 MIDDLEWARE = [
