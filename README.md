@@ -47,9 +47,7 @@ A backend-only assessment project: one API endpoint that chains CSV import, coor
 - **The CSV had no coordinates.** Addresses like `I-44, EXIT 283 & US-69` are highway exits, not street addresses. Census returned `No_Match`; Photon/Nominatim public bulk use was disallowed. I switched to OpenCage and matched stations by **name + city + state**, which finds real fuel POIs for named chains.
 - **Data cleanup.** The initial CSV had **8,151 rows**. I excluded **620 Canadian rows** (US-only scope) and collapsed **905 duplicate station IDs** using **last-row-wins** (487 duplicate groups had conflicting prices), arriving at **6,626 unique US stations**. Whitespace was trimmed, states normalized, and prices parsed as `Decimal`.
 - **Geocoding quota.** The OpenCage free trial allows 2,500 requests/day at 1 req/s. I built a **checkpoint system** and a committed `station_coordinates.json` that is flushed after **every** processed station, so enrichment resumed safely across **3 days** and multiple keys. A fresh clone gets all coordinates with zero API spend.
-- **No centroid fallback.** The early city-centroid method was removed entirely; a migration and sync normalize legacy entries to `failed` with null coordinates.
 - **Cost is not distance.** Nearest-first/greedy stop choices are frequently wrong. I implemented dynamic programming over fuel states with exact integer money arithmetic, proving cost-optimal sequences can differ from distance-optimal ones.
-- **Accounting and edge cases.** Starting fuel is treated as sunk and excluded; `NoRoute` sometimes arrives with HTTP 400, which needed explicit body-code mapping; infeasible routes return 422 instead of a misleading 200.
 
 ## How I did it
 
