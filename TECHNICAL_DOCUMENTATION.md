@@ -39,6 +39,7 @@ Subject to:
 | Geocoding | OpenCage only; no centroid fallback |
 | Corridor | 10 km, configurable |
 | Ambiguous addresses | Strict HTTP 400 |
+| Failed stations | Leave 797 as documented failures; no centroid fallback and no retry |
 
 ---
 
@@ -66,17 +67,10 @@ No PostGIS, Redis, Celery, Docker, frontend, or authentication. Dependencies are
 Environment (`.env`, gitignored; see `.env.example`):
 
 ```dotenv
-DEBUG=True
-SECRET_KEY=...
-ALLOWED_HOSTS=localhost,127.0.0.1
-OSRM_BASE_URL=https://router.project-osrm.org
-OSRM_TIMEOUT_SECONDS=10
-ROUTE_CORRIDOR_METERS=10000
-OPENCAGE_API_KEY=...
-OPENCAGE_RATE_LIMIT_PER_SECOND=1
-OPENCAGE_DAILY_LIMIT=2500
-OPENCAGE_SAFETY_MARGIN=25
+OPENCAGE_API_KEY=
 ```
+
+`.env.example` contains only the OpenCage key. All other settings (OSRM URL and timeout, route corridor, geocoding rate/quota) have defaults in `backend/config/settings.py` and can be overridden in `.env` when needed.
 
 ---
 
@@ -202,7 +196,7 @@ No fallback method exists: a failed lookup stores null coordinates, status `fail
 - Timeouts: connect 5 s, read `OSRM_TIMEOUT_SECONDS`, write/pool 5 s. One bounded retry for transport errors/5xx (0.5 s backoff); 4xx not retried.
 - `Route` holds `distance_meters`, `duration_seconds`, `geometry` (validated GeoJSON `LineString`, ≥2 finite in-range pairs), and `distance_miles = meters / 1609.344`.
 - Error mapping: `NoRoute` → `RouteNotFoundError` (including when OSRM returns it with **HTTP 400** — body code is authoritative); other non-Ok codes/4xx → `ProviderError`; exhausted retries → `ProviderUnavailableError`; malformed payload → `InvalidResponseError`.
-- Mocked tests inject `httpx.MockTransport`; the only live call was NYC→Chicago: 790.5 mi, 14.84 h, 12,821 geometry points.
+- Mocked tests inject `httpx.MockTransport`. A live NYC→Chicago smoke test returned 790.5 mi, 14.84 h, 12,821 geometry points; later live checks covered several other corridors and error cases.
 
 ---
 
@@ -286,11 +280,6 @@ Each endpoint accepts **either** `address` (2–200 chars) **or** `latitude` + `
   "fuel_consumed_gallons": 80.0,
   "ending_fuel_gallons": 0.0,
   "currency": "USD",
-  "optimization": {"objective": "minimize_fuel_purchase_cost",
-                   "status": "optimal_within_discretized_model",
-                   "fuel_quantity_increment_gallons": "0.5",
-                   "candidates_considered": 70,
-                   "assumptions": ["..."]},
   "locations": {"start": {"source": "address", "query": "dallas, tx",
                           "formatted": "Dallas, Texas, United States of America",
                           "cached": true, "latitude": 32.776272, "longitude": -96.796856},
@@ -299,7 +288,7 @@ Each endpoint accepts **either** `address` (2–200 chars) **or** `latitude` + `
 }
 ```
 
-Money strings are quantized to 2 decimals at the boundary. Stop costs sum to `fuel_cost_during_trip` within rounding; fuel conservation holds exactly.
+Money strings are quantized to 2 decimals at the boundary. Stop costs sum to `fuel_cost_during_trip` within rounding; fuel conservation holds exactly. The response has **no** `optimization` block; the assumptions (full tank, 0.5-gal discretization, estimated detours, OpenCage-only coordinates) are documented in README and this file.
 
 ### 10.3 Errors
 
@@ -327,7 +316,7 @@ Coordinates-only: **0 geocoding + 1 OSRM**. Address, cache miss: **1 geocoding +
 
 Provider queries OpenCage with `countrycode="us"`, `limit=5`, `language="en"`, `no_annotations=1`. All returned results must be US. If the two top results have equal confidence and are >5 km apart, `AmbiguousLocation` is raised. SDK quota/forbidden/network errors map to `GeocodingUnavailableError`.
 
-Live verification: first Dallas request `cached: false`, repeat `cached: true` with zero new geocoding calls; address→address Dallas→Denver returned 200 with 4 stops and $84.92.
+Live verification: first Dallas request `cached: false`, repeat `cached: true` with zero new geocoding calls; address→address Dallas→Denver returned 200 with 4 stops and $84.92. The cache behavior is still implemented and tested; only its Postman example was removed.
 
 ---
 
@@ -336,7 +325,7 @@ Live verification: first Dallas request `cached: false`, repeat `cached: true` w
 - **159 tests passing**; Ruff check/format clean; `makemigrations --check` clean; `manage.py check` clean.
 - Unit tests: importer, model constraints, coordinate sync/atomic JSON writes, OSRM adapter, geospatial math, optimizer, provider adapters.
 - Integration tests: Django test client with mocked OSRM + mocked geocoding + seeded station DB; exact cost assertions; full error-code matrix; cache hit/miss.
-- **No live external calls in the automated suite.** Live checks were manual and limited: one OSRM smoke test, 2-station enrichment checks, address cache checks, and a few route requests.
+- **No live external calls in the automated suite.** All live checks were manual: an OSRM NYC→Chicago smoke test, 2-station enrichment checks, the full 3-day OpenCage campaign, address cache checks, and multiple live route/error requests.
 - Tests proving cost ≠ distance include `test_partial_fill_when_next_station_is_cheaper`, `test_skipping_near_expensive_for_farther_cheap_station`, and `test_buy_extra_at_cheap_station_avoids_expensive_one`.
 
 ---
@@ -377,7 +366,7 @@ uv run ruff check . && uv run ruff format --check .
 curl http://127.0.0.1:8000/health/
 ```
 
-Postman collection: `postman/Fuel Route Optimizer.postman_collection.json` — 10 requests with assertions, including address cache miss/hit examples.
+Postman collection: `postman/Fuel Route Optimizer.postman_collection.json` — 8 requests with assertions: health check, coordinate routes 1–3, address routes 4–5, and 400/404 error examples. Cache-hit and 422 examples were deliberately removed.
 
 ---
 
