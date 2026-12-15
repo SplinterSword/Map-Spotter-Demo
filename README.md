@@ -63,28 +63,63 @@ The optimizer minimizes `Σ(gallons purchased × station price)` under range, ta
 
 ## How to run it
 
+Prerequisites: Python 3.14 and `uv`.
+
+1. Install dependencies:
+   ```bash
+   uv sync
+   ```
+
+2. Create your local environment file:
+   ```bash
+   cp .env.example .env
+   ```
+   Add your key to `.env`:
+   ```dotenv
+   OPENCAGE_API_KEY=your-key-here
+   ```
+   This is only needed for address input or re-running enrichment. Coordinates-only requests work without it. All other settings (OSRM URL, corridor, quota) have defaults in `backend/config/settings.py`.
+
+3. Prepare the database (the CSV is already in the repository):
+   ```bash
+   uv run python backend/manage.py migrate
+   uv run python backend/manage.py import_fuel_stations
+   uv run python backend/manage.py sync_station_coordinates
+   ```
+   The last command loads the committed `data/station_coordinates.json` into SQLite, so no geocoding is needed on a fresh clone.
+
+4. Start the server:
+   ```bash
+   uv run python backend/manage.py runserver
+   ```
+
+5. Verify it is running:
+   ```bash
+   curl http://127.0.0.1:8000/health/
+   ```
+
+6. Send a route request (coordinates or addresses):
+   ```bash
+   curl -X POST http://127.0.0.1:8000/api/v1/routes/optimize/ \
+     -H 'Content-Type: application/json' \
+     -d '{"start":{"latitude":32.7767,"longitude":-96.7970},"destination":{"latitude":39.7392,"longitude":-104.9903}}'
+
+   curl -X POST http://127.0.0.1:8000/api/v1/routes/optimize/ \
+     -H 'Content-Type: application/json' \
+     -d '{"start":{"address":"Dallas, TX"},"destination":{"address":"Denver, CO"}}'
+   ```
+
+7. Run checks:
+   ```bash
+   uv run pytest -q
+   uv run ruff check .
+   uv run ruff format --check .
+   ```
+
+Optional re-enrichment (only if you want to rerun OpenCage; results are committed already):
 ```bash
-uv sync
-cp .env.example .env          # add OPENCAGE_API_KEY for address input / enrichment
-uv run python backend/manage.py migrate
-uv run python backend/manage.py import_fuel_stations
-uv run python backend/manage.py sync_station_coordinates
-uv run python backend/manage.py runserver
+uv run python backend/manage.py geocode_fuel_stations
 ```
-
-Try the API:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/routes/optimize/ \
-  -H 'Content-Type: application/json' \
-  -d '{"start":{"latitude":32.7767,"longitude":-96.7970},"destination":{"latitude":39.7392,"longitude":-104.9903}}'
-
-curl -X POST http://127.0.0.1:8000/api/v1/routes/optimize/ \
-  -H 'Content-Type: application/json' \
-  -d '{"start":{"address":"Dallas, TX"},"destination":{"address":"Denver, CO"}}'
-```
-
-Checks: `uv run pytest -q` (159 passing), `uv run ruff check .`, `uv run ruff format --check .`.
 
 ## Postman collection
 
